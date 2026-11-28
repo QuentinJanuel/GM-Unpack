@@ -92,12 +92,14 @@ async function open(kind: ContainerKind, file: Entry, sevenZip: SevenZipFactory)
   return readWithSevenZip(data, kind, sevenZip);
 }
 
-/** A self-contained Studio export's own files: its Cabinet's, when that holds a Studio data file. */
-async function selfContained(bytes: Uint8Array, sevenZip: SevenZipFactory): Promise<Entry[] | null> {
+/** A self-contained Studio export's own files: its Cabinet's, when that holds a Studio data file
+ *  or, for a YYC export, which has none, a runner named like the export itself. */
+async function selfContained(path: string, bytes: Uint8Array, sevenZip: SevenZipFactory): Promise<Entry[] | null> {
   const cab = embeddedCab(bytes);
   if (!cab) return null;
   const files = await readWithSevenZip(cab, "cab", sevenZip);
-  return files.some((f) => isStudioData(f.head)) ? files : null;
+  const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
+  return files.some((f) => isStudioData(f.head) || (f.path.toLowerCase() === name && isPe(f.head))) ? files : null;
 }
 
 /** What a lone file opens into, or null when it is not a container (a game, or anything else). */
@@ -106,7 +108,7 @@ async function unwrap(file: Entry, sevenZip: SevenZipFactory): Promise<Entry[] |
     // shortcut: an executable is read whole to find its Cabinet or appended archive; read only its
     // headers and stream the payload if a huge self-extractor ever matters.
     const bytes = await file.read();
-    const inner = await selfContained(bytes, sevenZip);
+    const inner = await selfContained(file.path, bytes, sevenZip);
     if (inner) return inner;
     const sfx = appendedArchive(bytes);
     return sfx && open(sfx.kind, fromBytes(file.path, sfx.bytes), sevenZip);
@@ -150,7 +152,7 @@ export async function normalise<T = GameFile>(
     }
     let opened = false;
     for (const file of files.filter((f) => isPe(f.head))) {
-      const inner = await selfContained(await file.read(), sevenZip);
+      const inner = await selfContained(file.path, await file.read(), sevenZip);
       if (!inner) continue;
       files = tidy([...files.filter((f) => f !== file), ...within(dirOf(file.path), inner)]);
       opened = true;
